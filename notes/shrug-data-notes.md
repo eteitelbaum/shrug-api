@@ -63,9 +63,46 @@ Source: https://docs.devdatalab.org/SHRUG-Construction-Details/shrug-open-source
 - Commercial use needs separate terms from Development Data Lab.
 - Indian government data on data.gov.in is under the Government Open Data License – India (attribution; commercial use allowed). SHRUG's NC terms cover SHRUG's own work (SHRIDs, polygons, keys, cleaning), not the underlying public Census tables.
 
-## Hosting a mirror without a server
+## Data package vs. API
 
-- Parquet files on Hugging Face Datasets, read with DuckDB or polars over `hf://` paths, fetch only the columns and row groups a query needs. Thin R and Python packages can wrap the paths (like `vdemdata`).
-- A server (this repo's FastAPI code) is needed only for metered or paid access, usage tracking, or server-side lookups (e.g., which village contains a coordinate).
-- GitHub suits code and small tables, not the multi-GB polygon and village files.
-- A public mirror carries SHRUG's license; do it with Development Data Lab rather than around them.
+### Terms
+
+- **API:** a server that answers requests. A client sends a query (e.g., `GET /population?level=district&state=22`), code on the server runs it, and the server sends back the result. This repo's `apis/` folder (FastAPI) is one.
+- **Data mirror:** the data itself, published as files (e.g., Parquet) at stable URLs. Nothing runs on the host; the reader's own machine does the querying. DuckDB and polars read Parquet over HTTP and fetch only the columns and row groups a query needs, so a mirror can feel like an API without being one.
+- **Data package:** an R or Python package that wraps a mirror, e.g. `shrug_get("pc11_pca", level = "district", state = "Chhattisgarh")` builds the file path and runs a filtered read. `vdemdata` is this model, except it ships the data inside the package.
+
+Parquet + DuckDB is a mirror plus (eventually) packages, not an API. If this repo goes that way, a name like `shrugdata` fits better, with `apis/` as an optional layer on top.
+
+### When a real API is needed
+
+A mirror covers bulk analysis of static releases by people who use R, Python, or SQL. A server earns its cost when you need one of these:
+
+| Need | Why files are not enough |
+|---|---|
+| Access control, metering, or billing | Anyone with a file URL can download all of it. Hugging Face can gate a dataset behind accepting terms, but it cannot meter or bill. |
+| Usage tracking per user | File hosts report download counts, not who queried what. Funders often want the latter. |
+| Serving only aggregates | If a license forbids bulk redistribution, the raw data must stay on the server and only query results go out. |
+| Heavy computation per query | E.g., which of 650,000 village polygons contains a coordinate, geocoding a place name, or running a model (the DATS 6401 final project serves SATP classifiers this way). Clients should not download 900 MB of polygons for one lookup. |
+| Live or frequently changing data | Files suit releases; an API can return the current state. |
+| Clients that cannot run DuckDB | Web apps, spreadsheets, other languages: anything that speaks HTTP and JSON can call an API. |
+
+A common middle ground: the mirror for bulk data, plus one or two small serverless endpoints for the lookups that need a server.
+
+### How the costs differ
+
+Rough orders of magnitude as of late 2026; check current pricing before planning around them.
+
+| | Data mirror / package | API |
+|---|---|---|
+| Hosting | Public datasets on Hugging Face: free. Object storage: storage about $0.015–0.025 per GB per month, plus download (egress) fees on AWS-style hosts (several cents per GB); Cloudflare R2 charges no egress. A few GB of SHRUG costs a few dollars a month or nothing. | A server running all the time: roughly $5–50 a month for a small one, more with the memory spatial queries need. Serverless (AWS Lambda, Google Cloud Run) charges per request and costs nothing when idle, but has cold starts and memory limits. |
+| How cost grows with use | Flat on free hosts; with egress fees, grows with data downloaded. | Grows with every request: compute, memory, and data sent. Popularity raises the bill, which is likely the cost Development Data Lab worried about. |
+| Maintenance | Upload new files per SHRUG release; keep the packages passing checks (CRAN, PyPI). | Everything the mirror needs, plus uptime monitoring, security updates, authentication and API keys, rate limiting against abuse, logging, versioned endpoints so changes do not break users, and support when it is down. |
+| Biggest cost | A few hours per release. | People's time, not hosting. A small fee for access adds billing work (payments, accounts, refunds, university invoices) and shuts out students and researchers in India. |
+
+For SHRUG: a free mirror and packages for non-commercial users, with commercial licensing (which Development Data Lab already offers) funding the upkeep. Add an API only for lookups the mirror cannot serve well.
+
+### Where to host
+
+- **Hugging Face Datasets:** free public hosting built for large datasets, with versioned releases (one per SHRUG release), a dataset viewer, and `hf://` paths that DuckDB and polars read directly. Check current storage limits for very large public datasets.
+- **GitHub:** fine for code, packages, and small tables (ID crosswalks, district tables). Files over 100 MB are not allowed in a repository; Git LFS has storage and bandwidth quotas; release attachments (up to about 2 GB each) work but suit whole-file downloads better than partial reads. Not meant for heavy data distribution.
+- A public mirror carries SHRUG's license (CC BY-NC-SA allows non-commercial redistribution with attribution). Do it with Development Data Lab rather than around them: they likely want people downloading from their site, to count users and make sure users see the terms.
