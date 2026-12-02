@@ -7,3 +7,4 @@ httpx
 requests
 boto3
 sqlalchemy
+geopandas
